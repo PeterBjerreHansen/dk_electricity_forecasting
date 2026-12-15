@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import inspect
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -63,6 +64,8 @@ DERIVED_WEATHER_COLUMN_SUFFIXES = (
     "_shortwave_x_clear_sky_proxy",
     "_dk1_minus_dk2",
 )
+
+CHRONOS2_MODEL_MODULE = "chronos.chronos2.model"
 
 CALENDAR_COVARIATES = [
     "local_hour",
@@ -798,7 +801,25 @@ def load_chronos_lora_pipeline(config: Chronos2LoRAWeatherConfig) -> Any:
     kwargs: dict[str, Any] = {"device_map": config.device_map}
     if config.torch_dtype:
         kwargs["torch_dtype"] = config.torch_dtype
+    kwargs.update(_peft_import_allowlist_kwargs())
     return pipeline_cls.from_pretrained(str(artifact_path), **kwargs)
+
+
+def _peft_import_allowlist_kwargs() -> dict[str, Any]:
+    """Allow PEFT to import only the Chronos-2 model module, where PEFT has that guard.
+
+    Newer PEFT versions refuse to import base-model classes outside their default
+    allowlist. Older versions do not know the argument and would forward it to the
+    base model, so it is passed only when supported.
+    """
+
+    try:
+        from peft import AutoPeftModel
+    except ImportError:
+        return {}
+    if "import_allowlist" not in inspect.signature(AutoPeftModel.from_pretrained).parameters:
+        return {}
+    return {"import_allowlist": [CHRONOS2_MODEL_MODULE]}
 
 
 def _import_chronos() -> Any:

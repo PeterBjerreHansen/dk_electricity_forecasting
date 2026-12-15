@@ -219,9 +219,38 @@ def test_chronos_serving_rejects_cutoff_after_origin() -> None:
         )
 
 
-def test_chronos_lora_loader_uses_chronos2_pipeline_for_adapter_artifact(tmp_path, monkeypatch) -> None:
+class _PeftWithImportGuard:
+    @classmethod
+    def from_pretrained(cls, path, import_allowlist=None, **kwargs):  # pragma: no cover - signature only
+        raise NotImplementedError
+
+
+class _PeftWithoutImportGuard:
+    @classmethod
+    def from_pretrained(cls, path, **kwargs):  # pragma: no cover - signature only
+        raise NotImplementedError
+
+
+@pytest.mark.parametrize(
+    ("auto_peft_model", "expected_peft_kwargs"),
+    [
+        (_PeftWithImportGuard, {"import_allowlist": ["chronos.chronos2.model"]}),
+        (_PeftWithoutImportGuard, {}),
+    ],
+)
+def test_chronos_lora_loader_uses_chronos2_pipeline_for_adapter_artifact(
+    tmp_path,
+    monkeypatch,
+    auto_peft_model,
+    expected_peft_kwargs,
+) -> None:
     artifact_path = _chronos_artifact(tmp_path, covariates=[*CALENDAR_COVARIATES])
     calls = []
+    monkeypatch.setitem(
+        sys.modules,
+        "peft",
+        types.SimpleNamespace(AutoPeftModel=auto_peft_model),
+    )
 
     class FakeBaseChronosPipeline:
         @classmethod
@@ -252,7 +281,12 @@ def test_chronos_lora_loader_uses_chronos2_pipeline_for_adapter_artifact(tmp_pat
     )
 
     assert pipeline == "loaded-lora"
-    assert calls == [((str(artifact_path),), {"device_map": "cpu", "torch_dtype": "auto"})]
+    assert calls == [
+        (
+            (str(artifact_path),),
+            {"device_map": "cpu", "torch_dtype": "auto", **expected_peft_kwargs},
+        )
+    ]
 
 
 def test_chronos_lora_loader_rejects_stale_feature_contract(tmp_path) -> None:
